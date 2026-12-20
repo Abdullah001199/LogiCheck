@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -12,7 +14,7 @@ import androidx.room.RoomDatabase
         DispatchPermit::class,
         DispatchPermitItem::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LogiCheckDatabase : RoomDatabase() {
@@ -21,6 +23,12 @@ abstract class LogiCheckDatabase : RoomDatabase() {
     abstract fun dispatchPermitDao(): DispatchPermitDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE inventory_items ADD COLUMN page INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: LogiCheckDatabase? = null
 
@@ -31,6 +39,7 @@ abstract class LogiCheckDatabase : RoomDatabase() {
                     LogiCheckDatabase::class.java,
                     "logicheck_offline.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

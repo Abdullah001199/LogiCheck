@@ -75,7 +75,17 @@ object OfflineOcrEngine {
                 }
                 is ImagePreprocessor.Load.Ok -> {
                     try {
-                        val parsed = readPage(engine, loaded.bitmap)
+                        // Preferred path: find the printed table and read it column by column.
+                        val table = PageScanner.scan(engine, loaded.bitmap)
+                        var parsed: SheetParseResult? = null
+                        var usedTable = table.rows.size >= 2
+                        if (usedTable) {
+                            parsed = SheetParseResult(table.rows, null, false)
+                            trace.add("img${index + 1}=table:${table.rows.size}[${table.diagnostics}]")
+                        } else {
+                            parsed = readPage(engine, loaded.bitmap)
+                            trace.add("img${index + 1}=text:${parsed?.rows?.size ?: 0}[${table.diagnostics}]")
+                        }
                         if (parsed == null || parsed.rows.isEmpty()) {
                             failed++
                             lastError = "لم يتم التعرف على صفوف في الصورة"
@@ -91,7 +101,8 @@ object OfflineOcrEngine {
                                         batch = row.batch,
                                         qtyText = row.qtyText,
                                         needsReview = row.needsReview,
-                                        warningReason = row.warning
+                                        warningReason = row.warning,
+                                        page = index
                                     )
                                 )
                             }

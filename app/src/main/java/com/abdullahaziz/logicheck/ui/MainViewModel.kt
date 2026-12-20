@@ -392,7 +392,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     batch = d.batch.trim(),
                     requiredQty = d.qtyValue,
                     isCompleted = false,
-                    needsReview = d.needsReview
+                    needsReview = d.needsReview,
+                    page = d.page
                 )
             }
             db.inventoryItemDao().insertAll(entities)

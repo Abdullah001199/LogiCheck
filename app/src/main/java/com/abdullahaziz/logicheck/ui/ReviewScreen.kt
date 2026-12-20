@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -334,15 +335,48 @@ fun ReviewScreen(
                     }
                 }
             } else {
-                items(filteredItems, key = { it.id }) { item ->
-                    InventoryRowCard(
-                        item = item,
-                        onToggle = { onToggleItem(item) },
-                        onEdit = { onEditItem(item) }
-                    )
+                val multiPage = filteredItems.any { it.page > 0 }
+                var lastPage = Int.MIN_VALUE
+                filteredItems.forEach { item ->
+                    if (multiPage && item.page != lastPage) {
+                        lastPage = item.page
+                        val pageNumber = item.page + 1
+                        val pageCount = filteredItems.count { it.page == item.page }
+                        item(key = "page_${item.page}") {
+                            PageSeparatorRow(pageNumber = pageNumber, rowCount = pageCount)
+                        }
+                    }
+                    item(key = item.id) {
+                        InventoryRowCard(
+                            item = item,
+                            onToggle = { onToggleItem(item) },
+                            onEdit = { onEditItem(item) }
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PageSeparatorRow(pageNumber: Int, rowCount: Int) {
+    val extras = LocalLogiCheckColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f), color = extras.border)
+        Text(
+            text = "الصفحة $pageNumber — $rowCount صنفاً",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        )
+        HorizontalDivider(modifier = Modifier.weight(1f), color = extras.border)
     }
 }
 

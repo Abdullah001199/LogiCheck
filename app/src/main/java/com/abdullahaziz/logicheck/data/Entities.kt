@@ -46,7 +46,8 @@ data class InventoryItem(
     val requiredQty: Long,
     val actualQty: Long? = null,
     val isCompleted: Boolean = false,
-    val needsReview: Boolean = false
+    val needsReview: Boolean = false,
+    val page: Int = 0
 ) {
     val effectiveQty: Long
         get() = actualQty ?: requiredQty
@@ -96,7 +97,8 @@ data class ParsedItemDraft(
     val batch: String,
     val qtyText: String,
     val needsReview: Boolean,
-    val warningReason: String? = null
+    val warningReason: String? = null,
+    val page: Int = 0
 ) {
     val qtyValue: Long
         get() = qtyText.replace(",", "").replace(" ", "").trim().toLongOrNull() ?: 0L

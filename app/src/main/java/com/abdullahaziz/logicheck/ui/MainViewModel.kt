@@ -290,6 +290,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Clears every review mark on the open sheet. */
+    fun clearAllMarks() {
+        viewModelScope.launch {
+            val sheetId = _activeSheetId.value
+            if (sheetId <= 0L) return@launch
+            db.inventoryItemDao().clearCompleted(sheetId)
+            emitMessage("تم مسح جميع العلامات")
+        }
+    }
+
     /** Round trip to Gemini with the stored key, so Settings can say connected or not, and why. */
     fun testGeminiKey() {
         viewModelScope.launch {

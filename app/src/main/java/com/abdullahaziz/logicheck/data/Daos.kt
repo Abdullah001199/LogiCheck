@@ -56,6 +56,9 @@ interface InventoryItemDao {
     @Update
     suspend fun update(item: InventoryItem)
 
+    @Query("UPDATE inventory_items SET isCompleted = 0 WHERE sheetId = :sheetId")
+    suspend fun clearCompleted(sheetId: Long)
+
     @Query("UPDATE inventory_items SET isCompleted = :completed WHERE id = :itemId")
     suspend fun setCompleted(itemId: Long, completed: Boolean)
 

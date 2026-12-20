@@ -69,6 +69,7 @@ import androidx.core.content.FileProvider
 import com.abdullahaziz.logicheck.R
 import com.abdullahaziz.logicheck.data.InventoryItem
 import com.abdullahaziz.logicheck.data.MergedDispatchRow
+import com.abdullahaziz.logicheck.export.HtmlExporter
 import com.abdullahaziz.logicheck.export.PdfExporter
 import com.abdullahaziz.logicheck.export.PermitFormatter
 import com.abdullahaziz.logicheck.ui.theme.LocalLogiCheckColors
@@ -403,7 +404,29 @@ fun LogiCheckAppShell(viewModel: MainViewModel) {
                         onEditItem = { editingItem = it },
                         onPickImages = { openGallery() },
                         onCaptureCamera = { requestCamera() },
-                        onAddManual = { showAddManualDialog = true }
+                        onAddManual = { showAddManualDialog = true },
+                        onExportHtml = {
+                            scope.launch {
+                                try {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        HtmlExporter.exportChecklistHtml(
+                                            context,
+                                            activeSheet?.title ?: "قائمة المراجعة",
+                                            activeItems
+                                        )
+                                    }
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/html"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "تحميل كملف HTML"))
+                                } catch (_: Exception) {
+                                    viewModel.emitMessage("تعذر إنشاء ملف HTML")
+                                }
+                            }
+                        },
+                        onClearMarks = viewModel::clearAllMarks
                     )
 
                     AppTab.DISPATCH -> DispatchScreen(

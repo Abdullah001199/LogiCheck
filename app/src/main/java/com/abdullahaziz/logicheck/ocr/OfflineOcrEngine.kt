@@ -1,8 +1,11 @@
 package com.abdullahaziz.logicheck.ocr
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.net.Uri
 import com.abdullahaziz.logicheck.data.ParsedItemDraft
+import com.googlecode.tesseract.android.TessBaseAPI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -16,11 +19,23 @@ data class BatchOcrSummary(
 
 /**
  * Fully offline OCR pipeline: decode one photo at a time, read it with the bundled
- * Tesseract model (Arabic + English), turn the hOCR into table rows, and keep the
- * reason for any failure so the user sees something actionable instead of a silent
+ * Tesseract model (Arabic + English), turn the hOCR into table rows, and keep the reason
+ * for any failure so the user sees something actionable instead of a silent
  * "could not read image".
+ *
+ * A page is read with up to three passes (normal, rotated 90 degrees, and automatic
+ * layout) and the best result wins, because a photo taken sideways or of a sheet with
+ * merged cells otherwise comes back empty.
  */
 object OfflineOcrEngine {
+
+    private data class Pass(val rotation: Float, val pageSegMode: Int)
+
+    private val PASSES = listOf(
+        Pass(0f, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK),
+        Pass(90f, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK),
+        Pass(0f, TessBaseAPI.PageSegMode.PSM_AUTO)
+    )
 
     suspend fun processImages(
         context: Context,
@@ -55,15 +70,11 @@ object OfflineOcrEngine {
                 }
                 is ImagePreprocessor.Load.Ok -> {
                     try {
-                        engine.clear()
-                        engine.setImage(loaded.bitmap)
-                        val hocr = engine.getHOCRText(0)
-                        val words = HocrParser.parse(hocr.orEmpty())
-                        if (words.isEmpty()) {
+                        val parsed = readPage(engine, loaded.bitmap)
+                        if (parsed == null || parsed.rows.isEmpty()) {
                             failed++
-                            lastError = "لم يتم التعرف على أي نص في الصورة"
+                            lastError = "لم يتم التعرف على صفوف في الصورة"
                         } else {
-                            val parsed = SheetParser.parse(words)
                             parsed.rows.forEach { row ->
                                 items.add(
                                     ParsedItemDraft(
@@ -77,7 +88,7 @@ object OfflineOcrEngine {
                                     )
                                 )
                             }
-                            if (parsed.grandTotal != null) detectedTotal = parsed.grandTotal
+                            parsed.grandTotal?.let { detectedTotal = it }
                             processed++
                         }
                     } catch (t: Throwable) {
@@ -98,5 +109,32 @@ object OfflineOcrEngine {
             detectedGrandTotal = detectedTotal,
             errorDetail = lastError
         )
+    }
+
+    private fun readPage(engine: TessBaseAPI, bitmap: Bitmap): SheetParseResult? {
+        var best: SheetParseResult? = null
+        for (pass in PASSES) {
+            val page = if (pass.rotation == 0f) bitmap else rotate(bitmap, pass.rotation) ?: continue
+            val parsed = try {
+                engine.setPageSegMode(pass.pageSegMode)
+                engine.clear()
+                engine.setImage(page)
+                SheetParser.parse(HocrParser.parse(engine.getHOCRText(0).orEmpty()))
+            } finally {
+                if (page !== bitmap && !page.isRecycled) page.recycle()
+            }
+            if (best == null || parsed.rows.size > (best?.rows?.size ?: 0)) best = parsed
+            if ((best?.rows?.size ?: 0) >= 3) break
+        }
+        return best
+    }
+
+    private fun rotate(source: Bitmap, degrees: Float): Bitmap? = try {
+        val matrix = Matrix().apply { postRotate(degrees) }
+        Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Throwable) {
+        null
     }
 }

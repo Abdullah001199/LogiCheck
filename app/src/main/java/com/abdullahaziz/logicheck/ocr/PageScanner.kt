@@ -74,7 +74,10 @@ object PageScanner {
                 qtyText = digitsOf(cells.getOrElse(typed.qty) { "" }),
                 needsReview = digitsOf(cells.getOrElse(typed.code) { "" }).length < 6 ||
                     digitsOf(cells.getOrElse(typed.qty) { "" }).isEmpty(),
-                warning = null
+                warning = null,
+                codeDoubtful = digitsOf(cells.getOrElse(typed.code) { "" }).length < 6,
+                batchDoubtful = cells.getOrElse(typed.batch) { "" }.trim().isEmpty(),
+                qtyDoubtful = digitsOf(cells.getOrElse(typed.qty) { "" }).isEmpty()
             )
         }.filter { it.code.isNotEmpty() || it.qtyText.isNotEmpty() }
 
@@ -195,7 +198,10 @@ object PageScanner {
             batch = cleanBatch,
             qtyText = qty.orEmpty(),
             needsReview = warnings.isNotEmpty(),
-            warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+            warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • "),
+            codeDoubtful = code == null,
+            batchDoubtful = cleanBatch.isEmpty(),
+            qtyDoubtful = qty == null
         )
     }
 

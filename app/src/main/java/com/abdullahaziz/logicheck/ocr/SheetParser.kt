@@ -171,7 +171,10 @@ object SheetParser {
                     batch = batch.orEmpty(),
                     qtyText = qtyLong?.toString().orEmpty(),
                     needsReview = warnings.isNotEmpty(),
-                    warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+                    warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • "),
+                    codeDoubtful = codeText.isBlank() || codeText.length < 6,
+                    batchDoubtful = batch.isNullOrBlank(),
+                    qtyDoubtful = qtyLong == null || qtyLong <= 0L
                 )
             )
         }

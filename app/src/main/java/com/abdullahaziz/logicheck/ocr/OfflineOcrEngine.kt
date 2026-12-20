@@ -126,7 +126,10 @@ object OfflineOcrEngine {
                                         qtyText = row.qtyText,
                                         needsReview = row.needsReview,
                                         warningReason = row.warning,
-                                        page = index
+                                        page = index,
+                                        codeDoubtful = row.codeDoubtful,
+                                        batchDoubtful = row.batchDoubtful,
+                                        qtyDoubtful = row.qtyDoubtful
                                     )
                                 )
                             }
@@ -192,7 +195,10 @@ object OfflineOcrEngine {
                         batch = row.batch,
                         qtyText = row.qtyText,
                         needsReview = row.needsReview,
-                        warningReason = row.warning
+                        warningReason = row.warning,
+                        codeDoubtful = row.codeDoubtful,
+                        batchDoubtful = row.batchDoubtful,
+                        qtyDoubtful = row.qtyDoubtful
                     )
                 }
                 BatchOcrSummary(

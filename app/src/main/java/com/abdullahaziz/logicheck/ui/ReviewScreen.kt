@@ -501,7 +501,11 @@ private fun InventoryRowCard(
                     Spacer(Modifier.width(6.dp))
                     LtrText(
                         text = item.code.ifBlank { "-" },
-                        color = if (item.isCompleted) extras.success else MaterialTheme.colorScheme.primary,
+                        color = when {
+                            item.isCompleted -> extras.success
+                            item.codeDoubtful -> extras.warning
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -532,8 +536,8 @@ private fun InventoryRowCard(
                 ) {
                     if (item.batch.isNotBlank()) {
                         LtrText(
-                            text = "B: ${item.batch}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "B: ${item.batch.ifBlank { "?" }}",
+                            color = if (item.batchDoubtful) extras.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -552,7 +556,11 @@ private fun InventoryRowCard(
                 LtrText(
                     text = PermitFormatter.formatNumber(item.effectiveQty),
                     fontWeight = FontWeight.Bold,
-                    color = if (item.hasVariance) extras.warning else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        item.hasVariance -> extras.warning
+                        item.qtyDoubtful -> extras.warning
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     style = MaterialTheme.typography.titleMedium
                 )
                 IconButton(

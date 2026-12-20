@@ -24,7 +24,10 @@ data class SheetRow(
     val batch: String,
     val qtyText: String,
     val needsReview: Boolean,
-    val warning: String?
+    val warning: String?,
+    val codeDoubtful: Boolean = false,
+    val batchDoubtful: Boolean = false,
+    val qtyDoubtful: Boolean = false
 ) {
     val qtyValue: Long get() = qtyText.replace(",", "").replace(" ", "").trim().toLongOrNull() ?: 0L
 }

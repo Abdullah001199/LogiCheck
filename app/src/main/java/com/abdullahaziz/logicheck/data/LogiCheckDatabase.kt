@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DispatchPermit::class,
         DispatchPermitItem::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class LogiCheckDatabase : RoomDatabase() {
@@ -29,6 +29,14 @@ abstract class LogiCheckDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE inventory_items ADD COLUMN codeDoubtful INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE inventory_items ADD COLUMN batchDoubtful INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE inventory_items ADD COLUMN qtyDoubtful INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: LogiCheckDatabase? = null
 
@@ -39,7 +47,7 @@ abstract class LogiCheckDatabase : RoomDatabase() {
                     LogiCheckDatabase::class.java,
                     "logicheck_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

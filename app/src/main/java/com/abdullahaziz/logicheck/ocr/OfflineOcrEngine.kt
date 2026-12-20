@@ -14,7 +14,8 @@ data class BatchOcrSummary(
     val processedImages: Int,
     val failedImages: Int,
     val detectedGrandTotal: Long?,
-    val errorDetail: String? = null
+    val errorDetail: String? = null,
+    val diagnostics: String? = null
 )
 
 /**
@@ -48,6 +49,7 @@ object OfflineOcrEngine {
         var failed = 0
         var detectedTotal: Long? = null
         var lastError: String? = null
+        val trace = mutableListOf<String>()
 
         val engine = when (val result = TesseractOcr.engine(context)) {
             is TesseractOcr.EngineResult.Failed -> {
@@ -56,7 +58,8 @@ object OfflineOcrEngine {
                     processedImages = 0,
                     failedImages = uris.size,
                     detectedGrandTotal = null,
-                    errorDetail = result.reason
+                    errorDetail = result.reason,
+                    diagnostics = TesseractOcr.diagnostics(context) + " | images=" + uris.size
                 )
             }
             is TesseractOcr.EngineResult.Ready -> result.api
@@ -67,6 +70,7 @@ object OfflineOcrEngine {
                 is ImagePreprocessor.Load.Failed -> {
                     failed++
                     lastError = loaded.reason
+                    trace.add("img${index + 1}=load-failed:${loaded.reason}")
                 }
                 is ImagePreprocessor.Load.Ok -> {
                     try {
@@ -74,7 +78,9 @@ object OfflineOcrEngine {
                         if (parsed == null || parsed.rows.isEmpty()) {
                             failed++
                             lastError = "لم يتم التعرف على صفوف في الصورة"
+                            trace.add("img${index + 1}=no-rows")
                         } else {
+                            trace.add("img${index + 1}=rows:${parsed.rows.size}")
                             parsed.rows.forEach { row ->
                                 items.add(
                                     ParsedItemDraft(
@@ -94,6 +100,7 @@ object OfflineOcrEngine {
                     } catch (t: Throwable) {
                         failed++
                         lastError = "خطأ أثناء القراءة: ${t.message ?: t.javaClass.simpleName}"
+                        trace.add("img${index + 1}=crash:${t.javaClass.simpleName}:${t.message}")
                     } finally {
                         if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle()
                     }
@@ -102,12 +109,19 @@ object OfflineOcrEngine {
             onProgress(index + 1, uris.size)
         }
 
+        val diagnostics = buildString {
+            append(TesseractOcr.diagnostics(context))
+            append(" | ok=").append(processed).append(" failed=").append(failed)
+            trace.take(3).forEach { append(" | ").append(it) }
+        }
+
         BatchOcrSummary(
             items = items,
             processedImages = processed,
             failedImages = failed,
             detectedGrandTotal = detectedTotal,
-            errorDetail = lastError
+            errorDetail = lastError,
+            diagnostics = diagnostics
         )
     }
 

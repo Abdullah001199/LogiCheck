@@ -1,5 +1,7 @@
 package com.abdullahaziz.logicheck.ui
 
+import com.abdullahaziz.logicheck.BuildConfig
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -63,6 +65,7 @@ fun SettingsScreen(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onClearAllData: () -> Unit,
+    onRunSelfTest: () -> Unit,
     onBack: () -> Unit
 ) {
     val extras = LocalLogiCheckColors.current
@@ -198,7 +201,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "الإصدار 1.0.0 • يعمل أوفلاين بالكامل",
+                                "الإصدار ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • يعمل أوفلاين بالكامل",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -212,6 +215,10 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider(color = extras.border)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onRunSelfTest, modifier = Modifier.fillMaxWidth()) {
+                        Text("اختبار محرك القراءة")
+                    }
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = "تم الإنشاء بواسطة Abdullah Aziz",

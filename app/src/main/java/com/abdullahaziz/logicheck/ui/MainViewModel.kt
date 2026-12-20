@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.abdullahaziz.logicheck.BuildConfig
 import com.abdullahaziz.logicheck.LogiCheckApp
 import com.abdullahaziz.logicheck.data.BackupManager
 import com.abdullahaziz.logicheck.data.DispatchPermit
@@ -15,6 +16,7 @@ import com.abdullahaziz.logicheck.data.ReviewSheet
 import com.abdullahaziz.logicheck.data.ThemeMode
 import com.abdullahaziz.logicheck.export.PermitFormatter
 import com.abdullahaziz.logicheck.ocr.OfflineOcrEngine
+import com.abdullahaziz.logicheck.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -51,7 +53,9 @@ data class ScanSessionState(
     val processedImages: Int = 0,
     val failedImages: Int = 0,
     val detectedGrandTotal: Long? = null,
-    val errorDetail: String? = null
+    val errorDetail: String? = null,
+    val diagnostics: String? = null,
+    val appVersion: String = ""
 )
 
 data class OcrProgressState(
@@ -274,13 +278,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 processedImages = summary.processedImages,
                 failedImages = summary.failedImages,
                 detectedGrandTotal = summary.detectedGrandTotal,
-                errorDetail = summary.errorDetail
+                errorDetail = summary.errorDetail,
+                diagnostics = summary.diagnostics,
+                appVersion = appVersionLabel()
             )
             if (summary.items.isEmpty()) {
                 emitMessage("لم يتم اكتشاف صفوف واضحة، يمكنك الإضافة أو التعديل يدوياً")
             }
         }
     }
+
+    /** Runs the OCR engine once on nothing, so a device that cannot start Tesseract says so out loud. */
+    fun runOcrSelfTest() {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { TesseractOcr.engine(app) }
+            val detail = TesseractOcr.diagnostics(app)
+            when (result) {
+                is TesseractOcr.EngineResult.Ready -> emitMessage("محرك القراءة جاهز • $detail")
+                is TesseractOcr.EngineResult.Failed -> emitMessage("محرك القراءة فشل: ${result.reason} • $detail")
+            }
+        }
+    }
+
+    fun appVersionLabel(): String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     fun updateScanDraft(tempId: Long, code: String, description: String, batch: String, qtyText: String) {
         val current = _scanSession.value ?: return

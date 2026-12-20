@@ -1,5 +1,8 @@
 package com.abdullahaziz.logicheck.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -45,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,6 +69,7 @@ fun ScanPreviewScreen(
     onDiscard: () -> Unit
 ) {
     val extras = LocalLogiCheckColors.current
+    val context = LocalContext.current
     var editingDraft by remember { mutableStateOf<ParsedItemDraft?>(null) }
     var sheetTitle by remember { mutableStateOf("") }
 
@@ -176,14 +182,46 @@ fun ScanPreviewScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.danger
                         )
-                        session.errorDetail?.let { detail ->
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                detail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    }
+                    session.errorDetail?.let { detail ->
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "السبب: $detail",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider(color = extras.border)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "الإصدار ${session.appVersion}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = {
+                            val report = "LogiCheck ${session.appVersion}\n" +
+                                "images=${session.processedImages} rows=${session.drafts.size} failed=${session.failedImages}\n" +
+                                "error=${session.errorDetail ?: "-"}\n" +
+                                "diag=${session.diagnostics ?: "-"}"
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("LogiCheck diagnostics", report))
+                        }) {
+                            Text("نسخ التشخيص", style = MaterialTheme.typography.labelSmall)
                         }
+                    }
+                    session.diagnostics?.let { diag ->
+                        Text(
+                            diag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     if (grandTotal != null) {
                         Spacer(Modifier.height(8.dp))

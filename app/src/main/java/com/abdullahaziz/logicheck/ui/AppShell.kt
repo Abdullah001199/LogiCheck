@@ -243,6 +243,7 @@ fun LogiCheckAppShell(viewModel: MainViewModel) {
             onExportBackup = { exportBackupLauncher.launch("LogiCheck_Backup.json") },
             onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onClearAllData = viewModel::clearAllData,
+            onRunSelfTest = viewModel::runOcrSelfTest,
             onBack = { showSettings = false }
         )
         return

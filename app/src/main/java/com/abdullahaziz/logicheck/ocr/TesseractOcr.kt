@@ -51,6 +51,26 @@ object TesseractOcr {
         }
     }
 
+    /** One-line report used by the scan screen so a screenshot says what actually broke. */
+    fun diagnostics(context: Context): String {
+        val tessdata = File(File(context.filesDir, "tesseract"), ASSET_DIR)
+        val ara = File(tessdata, "ara.traineddata")
+        val eng = File(tessdata, "eng.traineddata")
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"
+        val state = when {
+            api != null -> "ready"
+            failure != null -> "failed"
+            else -> "not-started"
+        }
+        return buildString {
+            append("engine=").append(state)
+            failure?.let { append(" (").append(it).append(")") }
+            append(" | ara=").append(if (ara.exists()) "${ara.length() / 1024}KB" else "missing")
+            append(" | eng=").append(if (eng.exists()) "${eng.length() / 1024}KB" else "missing")
+            append(" | abi=").append(abi)
+        }
+    }
+
     @Synchronized
     fun release() {
         runCatching { api?.recycle() }

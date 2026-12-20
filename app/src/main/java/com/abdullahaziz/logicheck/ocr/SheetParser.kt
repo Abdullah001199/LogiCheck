@@ -48,18 +48,24 @@ object SheetParser {
         val pageWidth = words.maxOf { it.x + it.w }
         val bandTolerance = (pageWidth * 0.05).toInt().coerceAtLeast(80)
 
-        // Codes are pure digit runs; find the x position where most of them line up.
-        val codeCenters = mutableListOf<Int>()
-        for (line in lines) {
-            for (word in line) {
+        // Codes are pure digit runs. Group them into vertical bands and pick the band whose
+        // numbers are longest: a code is always the longest number printed on a stock sheet
+        // row, while batch numbers are shorter.
+        val codeBand: Int? = run {
+            val candidates = lines.flatten().filter { word ->
                 val text = word.text.trim()
-                if (text.length >= 6 && text.all { it.isDigit() }) codeCenters.add(word.centerX)
+                text.length >= 6 && text.all { it.isDigit() }
             }
-        }
-        val codeBand: Int? = if (codeCenters.isEmpty()) null else {
-            codeCenters.maxByOrNull { candidate ->
-                codeCenters.count { abs(it - candidate) <= bandTolerance }
+            if (candidates.isEmpty()) return@run null
+            val bands = mutableListOf<MutableList<OcrWord>>()
+            for (word in candidates.sortedBy { it.centerX }) {
+                val band = bands.firstOrNull { abs(it.first().centerX - word.centerX) <= bandTolerance }
+                if (band != null) band.add(word) else bands.add(mutableListOf(word))
             }
+            val best = bands.maxWithOrNull(
+                compareBy({ band -> median(band.map { it.text.trim().length }) }, { band -> band.size })
+            )
+            best?.let { band -> median(band.map { it.centerX }) }
         }
 
         val rows = mutableListOf<SheetRow>()
@@ -199,6 +205,11 @@ object SheetParser {
     private fun fixToken(token: String, reversed: Boolean): String {
         if (!reversed) return token
         return if (token.any { it.code in 0x0600..0x06FF }) token.reversed() else token
+    }
+
+    private fun median(values: List<Int>): Int {
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
     }
 
     private fun digitsOf(text: String): String {

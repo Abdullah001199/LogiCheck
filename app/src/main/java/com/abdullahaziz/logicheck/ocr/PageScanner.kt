@@ -83,6 +83,122 @@ object PageScanner {
         return Result(out, summary)
     }
 
+    /**
+     * Reads the page row by row: each printed row band is cut out on its own, enlarged, and read
+     * as a single line. On photographed sheets a whole row in one pass beats a narrow column
+     * strip, because Tesseract sees the words in their real order. The tokens are then typed by
+     * what they look like, not by where they sit: the longest run of digits is the code, a token
+     * carrying a date separator is the batch, and the number after the batch is the quantity.
+     */
+    fun scanRows(engine: TessBaseAPI, source: Bitmap): Result {
+        val work = scaleToWidth(source, WORK_MAX_WIDTH)
+        val angle = estimateSkew(work)
+        val page = if (abs(angle) >= 0.25f) rotate(work, angle) ?: work else work
+        if (page !== work && !work.isRecycled) work.recycle()
+
+        val dark = binarize(page)
+        val grid = TableGrid.detect(dark, page.width, page.height)
+        val diag = "rowstrips: rows=${grid.rowBands.size} angle=$angle"
+        if (grid.rowBands.size < 2) {
+            if (page !== source && !page.isRecycled) page.recycle()
+            return Result(emptyList(), "$diag (no rows)")
+        }
+
+        val out = mutableListOf<SheetRow>()
+        for (band in grid.rowBands) {
+            val top = (band.first + 2).coerceAtLeast(0)
+            val bottom = (band.last - 2).coerceAtMost(page.height - 1)
+            if (bottom - top < 8) continue
+            val strip = Bitmap.createBitmap(page, 0, top, page.width, bottom - top)
+            val enlarged = Bitmap.createScaledBitmap(strip, strip.width * 2, strip.height * 2, true)
+            if (!strip.isRecycled) strip.recycle()
+            val text = readLine(engine, enlarged)
+            if (!enlarged.isRecycled) enlarged.recycle()
+            val row = typeRow(text)
+            if (row != null) out.add(row)
+        }
+
+        val summary = "$diag | rows=${out.size}"
+        if (page !== source && !page.isRecycled) page.recycle()
+        return Result(out, summary)
+    }
+
+    private fun readLine(engine: TessBaseAPI, strip: Bitmap): String = try {
+        engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
+        engine.clear()
+        engine.setImage(strip)
+        engine.getUTF8Text().orEmpty()
+    } catch (_: Throwable) {
+        ""
+    }
+
+    private fun typeRow(text: String): SheetRow? {
+        val tokens = text.split(' ', '\t', '|').map { it.trim() }.filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+
+        val numerics = mutableListOf<Pair<String, String>>()
+        val texts = mutableListOf<String>()
+        for (token in tokens) {
+            val digits = digitsOf(token)
+            val compact = token.replace(" ", "")
+            val hasRealDigit = token.any { it.isDigit() }
+            if (hasRealDigit && digits.isNotEmpty() && digits.length >= (compact.length * 0.7).toInt()) {
+                numerics.add(token to digits)
+            } else {
+                texts.add(token)
+            }
+        }
+        if (numerics.isEmpty()) return null
+
+        val code = numerics.filter { it.second.length >= 6 }.maxByOrNull { it.second.length }
+        val codeLength = code?.second?.length ?: 0
+
+        var batchToken: String? = null
+        for ((token, digits) in numerics) {
+            if (code != null && token == code.first) continue
+            if (token.any { it == '/' || it == '-' || it == '.' } &&
+                digits.length in 3..max(6, codeLength - 1)
+            ) {
+                batchToken = token
+                break
+            }
+        }
+
+        var qty: String? = null
+        if (batchToken != null) {
+            // A quantity can be glued to the batch number ("1599/26933").
+            val glued = Regex("^(\\d{1,4}[/\\-.]\\d{1,4})(\\d{2,7})$").find(batchToken)
+            if (glued != null) {
+                batchToken = glued.groupValues[1]
+                qty = glued.groupValues[2]
+            } else {
+                val batchIndex = numerics.indexOfFirst { it.first == batchToken }
+                qty = numerics.drop(batchIndex + 1).firstOrNull { it.first != code?.first }?.second
+            }
+        }
+        if (qty == null) {
+            qty = numerics.filter { it.first != code?.first && it.first != batchToken }.lastOrNull()?.second
+        }
+        if (code == null && qty == null) return null
+
+        val name = texts.joinToString(" ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val cleanBatch = batchToken?.replace(Regex("^[^0-9]+|[^0-9]+$"), "").orEmpty()
+        val warnings = mutableListOf<String>()
+        if (code == null) warnings.add("الكود غير واضح")
+        if (name.length < 3) warnings.add("الاسم غير مكتمل")
+        if (qty == null) warnings.add("راجع الكمية")
+        return SheetRow(
+            code = code?.second.orEmpty(),
+            description = name,
+            batch = cleanBatch,
+            qtyText = qty.orEmpty(),
+            needsReview = warnings.isNotEmpty(),
+            warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+        )
+    }
+
     private data class ColumnRoles(val code: Int, val name: Int, val batch: Int, val qty: Int)
 
     /** Decides which column is which from what it contains, not from where it sits. */

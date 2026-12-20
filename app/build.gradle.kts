@@ -12,8 +12,8 @@ android {
         applicationId = "com.abdullahaziz.logicheck"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.1.2"
+        versionCode = 10
+        versionName = "1.1.3"
 
         vectorDrawables {
             useSupportLibrary = true

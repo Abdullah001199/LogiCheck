@@ -80,19 +80,27 @@ object OfflineOcrEngine {
                         // rows (a readable code and a positive quantity) wins for this page.
                         val table = PageScanner.scan(engine, loaded.bitmap)
                         val tableRows = table.rows
+                        val stripRows = PageScanner.scanRows(engine, loaded.bitmap).rows
                         val textParsed = readPage(engine, loaded.bitmap)
                         val textRows = textParsed?.rows.orEmpty()
                         val tableScore = quality(tableRows)
+                        val stripScore = quality(stripRows)
                         val textScore = quality(textRows)
-                        val useTable = tableRows.size >= 2 && tableScore >= textScore
-                        val parsed: SheetParseResult? = if (useTable) {
-                            SheetParseResult(tableRows, null, false)
-                        } else {
-                            textParsed
+                        val bestScore = maxOf(tableScore, stripScore, textScore)
+                        val parsed: SheetParseResult? = when {
+                            bestScore == 0 -> textParsed ?: SheetParseResult(tableRows, null, false)
+                            stripScore == bestScore -> SheetParseResult(stripRows, null, false)
+                            tableScore == bestScore -> SheetParseResult(tableRows, null, false)
+                            else -> textParsed
                         }
                         trace.add(
-                            "img${index + 1}=table:${tableRows.size}/${tableScore}[${table.diagnostics}] text:${textRows.size}/${textScore} pick=" +
-                                if (useTable) "table" else "text"
+                            "img${index + 1}=table:${tableRows.size}/$tableScore strips:${stripRows.size}/$stripScore " +
+                                "text:${textRows.size}/$textScore pick=" + when {
+                                    bestScore == 0 -> "none"
+                                    stripScore == bestScore -> "strips"
+                                    tableScore == bestScore -> "table"
+                                    else -> "text"
+                                }
                         )
                         if (parsed == null || parsed.rows.isEmpty()) {
                             failed++

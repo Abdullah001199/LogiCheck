@@ -81,22 +81,30 @@ object OfflineOcrEngine {
                         val table = PageScanner.scan(engine, loaded.bitmap)
                         val tableRows = table.rows
                         val stripRows = PageScanner.scanRows(engine, loaded.bitmap).rows
+                        val mlKitRows = try {
+                            SheetParser.parse(MlKitOcr.readWords(loaded.bitmap)).rows
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
                         val textParsed = readPage(engine, loaded.bitmap)
                         val textRows = textParsed?.rows.orEmpty()
                         val tableScore = quality(tableRows)
                         val stripScore = quality(stripRows)
                         val textScore = quality(textRows)
-                        val bestScore = maxOf(tableScore, stripScore, textScore)
+                        val mlKitScore = quality(mlKitRows)
+                        val bestScore = maxOf(tableScore, stripScore, textScore, mlKitScore)
                         val parsed: SheetParseResult? = when {
                             bestScore == 0 -> textParsed ?: SheetParseResult(tableRows, null, false)
+                            mlKitScore == bestScore -> SheetParseResult(mlKitRows, null, false)
                             stripScore == bestScore -> SheetParseResult(stripRows, null, false)
                             tableScore == bestScore -> SheetParseResult(tableRows, null, false)
                             else -> textParsed
                         }
                         trace.add(
                             "img${index + 1}=table:${tableRows.size}/$tableScore strips:${stripRows.size}/$stripScore " +
-                                "text:${textRows.size}/$textScore pick=" + when {
+                                "text:${textRows.size}/$textScore mlkit:${mlKitRows.size}/$mlKitScore pick=" + when {
                                     bestScore == 0 -> "none"
+                                    mlKitScore == bestScore -> "mlkit"
                                     stripScore == bestScore -> "strips"
                                     tableScore == bestScore -> "table"
                                     else -> "text"

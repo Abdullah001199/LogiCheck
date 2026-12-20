@@ -12,8 +12,8 @@ android {
         applicationId = "com.abdullahaziz.logicheck"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.1.3"
+        versionCode = 11
+        versionName = "1.1.4"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -100,6 +100,10 @@ dependencies {
 
     // On-device OCR engine with Arabic + English models bundled in the APK (100% offline)
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+
+    // Second, Latin-only on-device recogniser (bundled model, works offline). The app keeps
+    // whichever reader scored better on each page.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // EXIF auto-rotation for camera/gallery photos
     implementation("androidx.exifinterface:exifinterface:1.3.7")

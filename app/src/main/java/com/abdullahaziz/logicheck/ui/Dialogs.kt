@@ -66,7 +66,7 @@ import com.abdullahaziz.logicheck.data.ReviewSheet
 import com.abdullahaziz.logicheck.export.PermitFormatter
 import com.abdullahaziz.logicheck.ui.theme.LocalLogiCheckColors
 
-/** Renders codes, batch numbers (e.g. 1599/26), and numbers safely LTR inside RTL Arabic UI. */
+/** Renders codes, batch numbers (e.g. 2401/25), and numbers safely LTR inside RTL Arabic UI. */
 @Composable
 fun LtrText(
     text: String,

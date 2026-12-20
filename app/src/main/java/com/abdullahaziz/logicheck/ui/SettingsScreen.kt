@@ -67,10 +67,14 @@ fun SettingsScreen(
     onImportBackup: () -> Unit,
     onClearAllData: () -> Unit,
     onRunSelfTest: () -> Unit,
+    hasGeminiKey: Boolean,
+    onSaveGeminiKey: (String) -> Unit,
+    onClearGeminiKey: () -> Unit,
     onBack: () -> Unit
 ) {
     val extras = LocalLogiCheckColors.current
     var showClearConfirm by remember { mutableStateOf(false) }
+    var keyInput by remember { mutableStateOf("") }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -94,6 +98,65 @@ fun SettingsScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Gemini key: used only when a new photo is read; the list works without it
+            Text(
+                "قراءة الجداول بالذكاء الاصطناعي (Gemini)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extras.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = if (hasGeminiKey) "المفتاح محفوظ على الجهاز" else "لا يوجد مفتاح - القراءة محلية فقط",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasGeminiKey) extras.success else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "لو حطيت مفتاح Gemini، الصورة الجديدة تتبعت لـ Google وتترجع صفوف جاهزة. المفتاح يتخزن مشفّر على الجهاز ومبيتبعتش لأي مكان تاني، والقائمة والتصدير شغالين بدون نت.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        label = { Text("مفتاح Gemini API") },
+                        placeholder = { Text("AIza...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                onSaveGeminiKey(keyInput)
+                                keyInput = ""
+                            },
+                            enabled = keyInput.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("حفظ المفتاح")
+                        }
+                        if (hasGeminiKey) {
+                            OutlinedButton(
+                                onClick = onClearGeminiKey,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("مسح المفتاح")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Appearance
             Text(
                 "المظهر",

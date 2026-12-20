@@ -81,6 +81,8 @@ import java.io.File
 @Composable
 fun LogiCheckAppShell(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val keyStore = remember { com.abdullahaziz.logicheck.data.SecureKeyStore(context) }
+    var hasGeminiKey by remember { mutableStateOf(keyStore.hasApiKey) }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val extras = LocalLogiCheckColors.current
@@ -246,6 +248,15 @@ fun LogiCheckAppShell(viewModel: MainViewModel) {
             onRunSelfTest = {
                 viewModel.runOcrSelfTest()
                 showSettings = false
+            },
+            hasGeminiKey = hasGeminiKey,
+            onSaveGeminiKey = { key ->
+                keyStore.apiKey = key
+                hasGeminiKey = keyStore.hasApiKey
+            },
+            onClearGeminiKey = {
+                keyStore.apiKey = null
+                hasGeminiKey = false
             },
             onBack = { showSettings = false }
         )

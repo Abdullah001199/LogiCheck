@@ -42,6 +42,7 @@ object OfflineOcrEngine {
     suspend fun processImages(
         context: Context,
         uris: List<Uri>,
+        apiKey: String? = null,
         onProgress: (done: Int, total: Int) -> Unit
     ): BatchOcrSummary = withContext(Dispatchers.Default) {
         val items = mutableListOf<ParsedItemDraft>()
@@ -67,6 +68,35 @@ object OfflineOcrEngine {
         }
 
         uris.forEachIndexed { index, uri ->
+            if (!apiKey.isNullOrBlank()) {
+                val bytes = readBytes(context, uri)
+                if (bytes != null) {
+                    val gemini = GeminiOcr.readSheet(apiKey, bytes, index)
+                    trace.add("img${index + 1}=${gemini.detail}")
+                    if (gemini.rows.isNotEmpty()) {
+                        gemini.rows.forEach { row ->
+                            items.add(
+                                ParsedItemDraft(
+                                    tempId = nextTempId++,
+                                    code = row.code,
+                                    description = row.description,
+                                    batch = row.batch,
+                                    qtyText = row.qtyText,
+                                    needsReview = row.needsReview,
+                                    warningReason = row.warning,
+                                    page = index,
+                                    codeDoubtful = row.codeDoubtful,
+                                    batchDoubtful = row.batchDoubtful,
+                                    qtyDoubtful = row.qtyDoubtful
+                                )
+                            )
+                        }
+                        processed++
+                        onProgress(index + 1, uris.size)
+                        return@forEachIndexed
+                    }
+                }
+            }
             when (val loaded = ImagePreprocessor.loadForOcr(context, uri)) {
                 is ImagePreprocessor.Load.Failed -> {
                     failed++
@@ -188,6 +218,13 @@ object OfflineOcrEngine {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
+
+    /** Reads the picked image once, as the bytes that go to the recogniser. */
+    private fun readBytes(context: Context, uri: Uri): ByteArray? = try {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    } catch (_: Throwable) {
+        null
+    }
 
     private data class Reading(val parsed: SheetParseResult?, val trace: String)
 

@@ -269,7 +269,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty() || _ocrProgress.value.isRunning) return
         viewModelScope.launch {
             _ocrProgress.value = OcrProgressState(isRunning = true, done = 0, total = uris.size)
-            val summary = OfflineOcrEngine.processImages(app, uris) { done, total ->
+            val apiKey = com.abdullahaziz.logicheck.data.SecureKeyStore(app).apiKey
+            val summary = OfflineOcrEngine.processImages(app, uris, apiKey) { done, total ->
                 _ocrProgress.value = OcrProgressState(isRunning = true, done = done, total = total)
             }
             _ocrProgress.value = OcrProgressState(isRunning = false, done = 0, total = 0)

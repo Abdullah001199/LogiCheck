@@ -12,6 +12,7 @@ import com.abdullahaziz.logicheck.data.DispatchPermitItem
 import com.abdullahaziz.logicheck.data.InventoryItem
 import com.abdullahaziz.logicheck.data.MergedDispatchRow
 import com.abdullahaziz.logicheck.data.ParsedItemDraft
+import com.abdullahaziz.logicheck.ocr.GeminiOcr
 import com.abdullahaziz.logicheck.data.ReviewSheet
 import com.abdullahaziz.logicheck.data.ThemeMode
 import com.abdullahaziz.logicheck.export.PermitFormatter
@@ -286,6 +287,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (summary.items.isEmpty()) {
                 emitMessage("لم يتم اكتشاف صفوف واضحة، يمكنك الإضافة أو التعديل يدوياً")
             }
+        }
+    }
+
+    /** Round trip to Gemini with the stored key, so Settings can say connected or not, and why. */
+    fun testGeminiKey() {
+        viewModelScope.launch {
+            val key = com.abdullahaziz.logicheck.data.SecureKeyStore(app).apiKey
+            if (key.isNullOrBlank()) {
+                emitMessage("لا يوجد مفتاح محفوظ")
+                return@launch
+            }
+            emitMessage("جارٍ اختبار المفتاح...")
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                GeminiOcr.testKey(key)
+            }
+            emitMessage(result.detail)
         }
     }
 

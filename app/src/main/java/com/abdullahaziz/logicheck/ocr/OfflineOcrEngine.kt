@@ -73,6 +73,7 @@ object OfflineOcrEngine {
                 if (bytes != null) {
                     val gemini = GeminiOcr.readSheet(apiKey, bytes, index)
                     trace.add("img${index + 1}=${gemini.detail}")
+                    if (!gemini.ok) lastError = "تعذر القراءة عبر Gemini: ${gemini.detail.removePrefix("gemini:")}"
                     if (gemini.rows.isNotEmpty()) {
                         gemini.rows.forEach { row ->
                             items.add(

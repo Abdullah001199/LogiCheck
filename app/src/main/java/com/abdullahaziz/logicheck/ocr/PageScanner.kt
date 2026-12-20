@@ -127,10 +127,14 @@ object PageScanner {
     }
 
     /**
-     * Reads the table cell by cell. The row bands come from the printed rules and the column
-     * bands from where the code, batch and quantity tokens line up on the page, so every crop
-     * already belongs to a known row and column - the recogniser only has to read one short
-     * string and row identity is never guessed. Each crop is enlarged and read on its own.
+     * Reads the table cell by cell. Row bands come from the printed rules; column bands come
+     * from where the words on the page actually line up, so no vertical rules are needed (many
+     * printed sheets have none). Each cell is cropped on its own, enlarged and read alone, so a
+     * value can never be pulled from the neighbouring column - which is what merged the batch and
+     * the quantity into the code before.
+     *
+     * Arabic comes back from Tesseract in visual order, so text cells are flipped back to the
+     * order a reader expects.
      */
     suspend fun scanCells(engine: TessBaseAPI, source: Bitmap): Result {
         val work = scaleToWidth(source, WORK_MAX_WIDTH)
@@ -158,102 +162,146 @@ object PageScanner {
             return Result(emptyList(), "cells: no words")
         }
 
+        // Columns: where words sit in a vertical band, grouped with a gap threshold. The band is
+        // padded by half the median word height so a cell is never clipped at its edge.
         val tolerance = page.width * 0.03
-        fun clusterOf(list: List<OcrWord>): List<OcrWord>? {
-            if (list.isEmpty()) return null
-            val clusters = mutableListOf<MutableList<OcrWord>>()
-            for (w in list.sortedBy { it.centerX }) {
-                val last = clusters.lastOrNull()
-                if (last != null && abs(w.centerX - last.last().centerX) <= tolerance) last.add(w)
-                else clusters.add(mutableListOf(w))
-            }
-            return clusters.maxByOrNull { it.size }
+        val bands = mutableListOf<MutableList<OcrWord>>()
+        for (w in words.sortedBy { it.centerX }) {
+            val last = bands.lastOrNull()
+            if (last != null && abs(w.centerX - last.last().centerX) <= tolerance) last.add(w)
+            else bands.add(mutableListOf(w))
         }
-
-        fun span(list: List<OcrWord>): IntRange? =
-            if (list.isEmpty()) null else (list.minOf { it.x }..list.maxOf { it.x + it.w })
-
-        fun digitsOnly(text: String) = text.filter { it.isDigit() }
-        fun isNumericWord(w: OcrWord): Boolean {
-            val d = digitsOnly(w.text)
-            return d.isNotEmpty() && w.text.any { it.isDigit() } &&
-                d.length >= (w.text.replace(" ", "").length * 0.7).toInt()
-        }
-
-        val codeWords = words.filter { isNumericWord(it) && digitsOnly(it.text).length >= 6 }
-        val codeSpan = span(clusterOf(codeWords).orEmpty())
-        val batchWords = words.filter {
-            isNumericWord(it) && it.text.any { c -> c == '/' || c == '-' || c == '.' } &&
-                digitsOnly(it.text).length >= 3 &&
-                (codeSpan == null || it.centerX !in codeSpan)
-        }
-        val batchSpan = span(clusterOf(batchWords).orEmpty())
-        val qtyWords = words.filter {
-            isNumericWord(it) &&
-                (codeSpan == null || it.centerX !in codeSpan) &&
-                (batchSpan == null || it.centerX !in batchSpan)
-        }
-        val qtySpan = span(clusterOf(qtyWords).orEmpty())
-        if (codeSpan == null || qtySpan == null) {
+        val columns = bands
+            .filter { it.size >= 3 }
+            .map { band -> band.minOf { it.x }..band.maxOf { it.x + it.w } }
+            .sortedBy { it.first }
+        if (columns.size < 2) {
             if (page !== source && !page.isRecycled) page.recycle()
             return Result(emptyList(), "cells: no columns")
         }
 
         val margin = (page.width * 0.012f).toInt().coerceAtLeast(6)
-        val nameSpan = when {
-            batchSpan != null -> (codeSpan.last + 1)..(batchSpan.first - 1)
-            else -> (codeSpan.last + 1)..(qtySpan.first - 1)
-        }
-
-        suspend fun readCell(span: IntRange, top: Int, bottom: Int): String {
-            val x0 = (span.first - margin).coerceIn(0, page.width - 1)
-            val x1 = (span.last + margin).coerceIn(x0 + 1, page.width)
+        fun readCell(column: IntRange, top: Int, bottom: Int, whitelist: String?): String {
+            val x0 = (column.first - margin).coerceIn(0, page.width - 1)
+            val x1 = (column.last + margin).coerceIn(x0 + 1, page.width)
             val y0 = (top + 2).coerceIn(0, page.height - 1)
             val y1 = (bottom - 2).coerceIn(y0 + 1, page.height)
             if (x1 - x0 < 10 || y1 - y0 < 8) return ""
-            val crop = Bitmap.createBitmap(page, x0, y0, x1 - x0, y1 - y0)
-            val big = Bitmap.createScaledBitmap(crop, crop.width * 3, crop.height * 3, true)
-            if (!crop.isRecycled) crop.recycle()
+            val crop = try {
+                Bitmap.createBitmap(page, x0, y0, x1 - x0, y1 - y0)
+            } catch (_: Throwable) {
+                return ""
+            }
+            val big = try {
+                Bitmap.createScaledBitmap(crop, crop.width * 3, crop.height * 3, true)
+            } catch (_: Throwable) {
+                crop
+            }
+            if (big !== crop && !crop.isRecycled) crop.recycle()
             val text = try {
-                MlKitOcr.readText(big)
+                engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
+                engine.clear()
+                engine.setImage(big)
+                if (whitelist != null) {
+                    engine.setVariable(TessBaseAPI.VAR_CHAR_WHITELIST, whitelist)
+                } else {
+                    engine.setVariable(TessBaseAPI.VAR_CHAR_WHITELIST, "")
+                }
+                engine.getUTF8Text().orEmpty().trim()
             } catch (_: Throwable) {
                 ""
+            } finally {
+                if (!big.isRecycled) big.recycle()
             }
-            if (!big.isRecycled) big.recycle()
             return text
         }
 
+        val rowBands = grid.rowBands.filter { it.last - it.first >= 8 }
+        // First pass: every cell as plain text, so the columns can be typed by what they hold.
+        val firstPass = rowBands.map { band ->
+            columns.map { column -> readCell(column, band.first, band.last, null) }
+        }
+
+        fun digitsOfCell(text: String) = text.filter { it.isDigit() }
+        fun isNumericCell(text: String): Boolean {
+            val digits = digitsOfCell(text)
+            return digits.isNotEmpty() && digits.length >= (text.replace(" ", "").length * 0.7).toInt()
+        }
+        val stats = columns.indices.map { index ->
+            val cells = firstPass.mapNotNull { it.getOrNull(index) }.filter { it.isNotBlank() }
+            val numeric = cells.count { isNumericCell(it) }
+            val digits = cells.filter { isNumericCell(it) }.map { digitsOfCell(it).length }.sorted()
+            Triple(
+                index,
+                if (cells.isEmpty()) 0.0 else numeric.toDouble() / cells.size,
+                if (digits.isEmpty()) 0 else digits[digits.size / 2]
+            )
+        }
+        val numericColumns = stats.filter { it.second >= 0.6 && it.third >= 2 }
+        val codeColumn = numericColumns.maxByOrNull { it.third }?.first ?: -1
+        val slashColumn = columns.indices
+            .filter { index -> index != codeColumn && firstPass.any { it.getOrNull(index)?.contains('/') == true } }
+            .maxByOrNull { index -> firstPass.count { it.getOrNull(index)?.contains('/') == true } }
+            ?: -1
+        val qtyColumn = numericColumns
+            .filter { it.first != codeColumn && it.first != slashColumn }
+            .maxByOrNull { it.first }?.first
+            ?: -1
+        val nameColumn = columns.indices
+            .filter { it != codeColumn && it != slashColumn && it != qtyColumn }
+            .maxByOrNull { index -> firstPass.count { it.getOrNull(index)?.any { ch -> ch.isLetter() } == true } }
+            ?: -1
+
         val out = mutableListOf<SheetRow>()
-        for (band in grid.rowBands) {
-            if (band.last - band.first < 8) continue
-            val codeText = digitsOnly(readCell(codeSpan, band.first, band.last))
-            val batchText = readCell(batchSpan ?: qtySpan, band.first, band.last)
+        rowBands.forEachIndexed { index, band ->
+            val raw = firstPass.getOrElse(index) { emptyList() }
+            fun cellAt(column: Int, whitelist: String? = null): String {
+                if (column < 0 || column >= raw.size) return ""
+                val text = raw[column]
+                // Re-read a damaged numeric cell with a digits-only whitelist before giving up on it.
+                if (whitelist != null && (text.isBlank() || digitsOfCell(text).length < 4)) {
+                    return readCell(columns[column], band.first, band.last, whitelist)
+                }
+                return text
+            }
+            val code = digitsOfCell(cellAt(codeColumn, "0123456789"))
+            val batch = cellAt(slashColumn, "0123456789/-.").replace(" ", "")
                 .replace(Regex("^[^0-9]+|[^0-9]+$"), "")
-            val qtyText = digitsOnly(readCell(qtySpan, band.first, band.last))
-            val name = readCell(nameSpan, band.first, band.last)
-            if (codeText.isEmpty() && qtyText.isEmpty()) continue
+            val qty = digitsOfCell(cellAt(qtyColumn, "0123456789,."))
+            val name = cellAt(nameColumn)
+                .split(' ')
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { flipArabic(it) }
+            if (code.isEmpty() && qty.isEmpty() && name.isEmpty()) return@forEachIndexed
             val warnings = mutableListOf<String>()
-            if (codeText.length < 6) warnings.add("الكود غير واضح")
-            if (batchText.isEmpty()) warnings.add("التشغيلة غير واضحة")
-            if (qtyText.isEmpty() || (qtyText.toLongOrNull() ?: 0L) <= 0L) warnings.add("راجع الكمية")
+            if (code.length < 6) warnings.add("الكود غير واضح")
+            if (batch.isEmpty()) warnings.add("التشغيلة غير واضحة")
+            if (qty.isEmpty()) warnings.add("راجع الكمية")
             out.add(
                 SheetRow(
-                    code = codeText,
+                    code = code,
                     description = name,
-                    batch = batchText,
-                    qtyText = qtyText,
+                    batch = batch,
+                    qtyText = qty,
                     needsReview = warnings.isNotEmpty(),
                     warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • "),
-                    codeDoubtful = codeText.length < 6,
-                    batchDoubtful = batchText.isEmpty(),
-                    qtyDoubtful = qtyText.isEmpty()
+                    codeDoubtful = code.length < 6,
+                    batchDoubtful = batch.isEmpty(),
+                    qtyDoubtful = qty.isEmpty()
                 )
             )
         }
 
-        val summary = "cells: rows=${grid.rowBands.size} code=$codeSpan batch=$batchSpan qty=$qtySpan out=${out.size}"
+        val summary = "cells: rows=${rowBands.size} cols=${columns.size} " +
+            "roles=$codeColumn/$nameColumn/$slashColumn/$qtyColumn out=${out.size}"
         if (page !== source && !page.isRecycled) page.recycle()
         return Result(out, summary)
+    }
+
+    /** Tesseract emits Arabic in visual order; flip it back to reading order. */
+    private fun flipArabic(token: String): String {
+        if (token.none { it.code in 0x0600..0x06FF }) return token
+        return token.reversed()
     }
 
     private fun readLine(engine: TessBaseAPI, strip: Bitmap): String = try {
@@ -314,7 +362,7 @@ object PageScanner {
         }
         if (code == null && qty == null) return null
 
-        val name = texts.joinToString(" ")
+        val name = texts.joinToString(" ") { flipArabic(it) }
             .replace(Regex("\\s+"), " ")
             .trim()
         val cleanBatch = batchToken?.replace(Regex("^[^0-9]+|[^0-9]+$"), "").orEmpty()

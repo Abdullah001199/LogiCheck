@@ -70,6 +70,7 @@ fun SettingsScreen(
     hasGeminiKey: Boolean,
     onSaveGeminiKey: (String) -> Unit,
     onClearGeminiKey: () -> Unit,
+    onTestGeminiKey: () -> Unit,
     onBack: () -> Unit
 ) {
     val extras = LocalLogiCheckColors.current
@@ -146,6 +147,12 @@ fun SettingsScreen(
                             Text("حفظ المفتاح")
                         }
                         if (hasGeminiKey) {
+                            OutlinedButton(
+                                onClick = onTestGeminiKey,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("اختبار الاتصال")
+                            }
                             OutlinedButton(
                                 onClick = onClearGeminiKey,
                                 shape = RoundedCornerShape(10.dp)

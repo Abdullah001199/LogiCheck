@@ -258,6 +258,7 @@ fun LogiCheckAppShell(viewModel: MainViewModel) {
                 keyStore.apiKey = null
                 hasGeminiKey = false
             },
+            onTestGeminiKey = { viewModel.testGeminiKey() },
             onBack = { showSettings = false }
         )
         return

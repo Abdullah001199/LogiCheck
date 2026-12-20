@@ -10,19 +10,24 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Loads a photo once, at a size Tesseract can chew on, and converts it to the
- * high-contrast grayscale it reads best. Memory is the whole point here: the previous
- * implementation built four full-size copies of a phone photo and ran the device out of
- * memory, which surfaced to the user as "could not read image".
+ * Loads a photo once, at a size Tesseract can read, and converts it to the high-contrast
+ * grayscale it reads best.
+ *
+ * The image is read from the content URI into memory exactly once and decoded from those
+ * bytes, because a picker URI's stream cannot always be reopened, and because
+ * BitmapFactory returns null for a bounds-only decode, which previously made every image
+ * look unreadable.
  */
 object ImagePreprocessor {
 
     private const val MAX_EDGE = 2400
     private const val MIN_EDGE = 1400
+    private const val MAX_BYTES = 40 * 1024 * 1024
 
     sealed class Load {
         data class Ok(val bitmap: Bitmap) : Load()
@@ -30,23 +35,33 @@ object ImagePreprocessor {
     }
 
     fun loadForOcr(context: Context, uri: Uri): Load {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return Load.Failed("تعذر فتح الصورة")
+        val authority = uri.authority ?: "?"
+
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         } catch (t: Throwable) {
-            return Load.Failed("تعذر فتح الصورة: ${t.javaClass.simpleName}")
+            return Load.Failed("تعذر فتح الصورة: ${t.javaClass.simpleName}: ${t.message}")
+        } ?: return Load.Failed("تعذر فتح الصورة: لا يوجد وصول للملف ($authority)")
+
+        if (bytes.isEmpty()) return Load.Failed("ملف الصورة فارغ ($authority)")
+        if (bytes.size > MAX_BYTES) {
+            return Load.Failed("حجم الصورة كبير جداً (${bytes.size / (1024 * 1024)}MB)")
         }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            return Load.Failed("ملف الصورة غير صالح")
+            val mime = bounds.outMimeType ?: "غير معروف"
+            return Load.Failed("صيغة الصورة غير مدعومة ($mime، ${bytes.size / 1024}KB)")
         }
 
-        val decoded = decodeSampled(context, uri, bounds.outWidth, bounds.outHeight)
-            ?: return Load.Failed("الصورة كبيرة جداً أو تالفة")
+        val decoded = decodeSampled(bytes, bounds.outWidth, bounds.outHeight)
+            ?: return Load.Failed(
+                "تعذر فك ترميز الصورة (${bounds.outWidth}x${bounds.outHeight}، " +
+                    "${bounds.outMimeType ?: "?"}، ${bytes.size / 1024}KB)"
+            )
 
-        val orientation = readOrientation(context, uri)
-        var bitmap = applyOrientation(decoded, orientation)
+        var bitmap = applyOrientation(decoded, readOrientation(bytes))
         if (bitmap !== decoded && !decoded.isRecycled) decoded.recycle()
 
         bitmap = upscaleIfTiny(bitmap)
@@ -54,7 +69,7 @@ object ImagePreprocessor {
         return Load.Ok(bitmap)
     }
 
-    private fun decodeSampled(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
+    private fun decodeSampled(bytes: ByteArray, width: Int, height: Int): Bitmap? {
         var sample = 1
         while (max(width, height) / sample > MAX_EDGE) sample *= 2
 
@@ -64,12 +79,10 @@ object ImagePreprocessor {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             try {
-                val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, options)
-                }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 if (bitmap != null) return bitmap
             } catch (_: OutOfMemoryError) {
-                // fall through and try again with a bigger sample size
+                // retry with a bigger sample size below
             } catch (_: Throwable) {
                 return null
             }
@@ -78,13 +91,13 @@ object ImagePreprocessor {
         return null
     }
 
-    private fun readOrientation(context: Context, uri: Uri): Int = try {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+    private fun readOrientation(bytes: ByteArray): Int = try {
+        ByteArrayInputStream(bytes).use { stream ->
             ExifInterface(stream).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL
             )
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        }
     } catch (_: Throwable) {
         ExifInterface.ORIENTATION_NORMAL
     }

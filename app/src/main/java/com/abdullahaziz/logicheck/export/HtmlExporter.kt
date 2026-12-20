@@ -47,8 +47,8 @@ p.sub{font-size:11px;color:#5b6672;margin:0 0 12px;text-align:center}
 .bar{height:8px;background:#e6ebf0;border-radius:6px;margin-top:8px;overflow:hidden}
 .bar>i{display:block;height:100%;background:#0f9d58;width:${percent}%}
 table{width:100%;border-collapse:collapse;font-size:11px;background:#fff}
-th{background:#111;color:#fff;padding:9px 6px;font-weight:700;font-size:10px}
-td{padding:8px 6px;border-bottom:1px solid #e6ebf0;vertical-align:middle}
+th{background:#111;color:#fff;padding:9px 4px;font-weight:700;font-size:10px;white-space:normal;word-break:break-word}
+td{padding:8px 4px;border-bottom:1px solid #e6ebf0;vertical-align:middle;word-break:break-word}
 tr.done td{background:#e9f7ef}
 tr.page td{background:#eef2f6;color:#1a73e8;font-weight:700}
 .num{font-variant-numeric:tabular-nums}

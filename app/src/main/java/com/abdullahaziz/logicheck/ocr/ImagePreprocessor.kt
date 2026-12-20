@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
@@ -12,80 +11,85 @@ import android.graphics.Paint
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Automatic offline image enhancement applied silently before OCR:
- * - EXIF upright orientation correction
- * - Safe downsampling (max 2200px edge) to prevent OOM on large camera shots
- * - Grayscale + automatic percentile contrast stretch for clearer table text
- * - Skew-angle rotation helper used in the automatic second OCR pass
+ * Loads a photo once, at a size Tesseract can chew on, and converts it to the
+ * high-contrast grayscale it reads best. Memory is the whole point here: the previous
+ * implementation built four full-size copies of a phone photo and ran the device out of
+ * memory, which surfaced to the user as "could not read image".
  */
 object ImagePreprocessor {
 
-    private const val MAX_DIMENSION = 2200
+    private const val MAX_EDGE = 2400
+    private const val MIN_EDGE = 1400
 
-    fun loadAndEnhance(context: Context, uri: Uri): Bitmap? {
+    sealed class Load {
+        data class Ok(val bitmap: Bitmap) : Load()
+        data class Failed(val reason: String) : Load()
+    }
+
+    fun loadForOcr(context: Context, uri: Uri): Load {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return Load.Failed("تعذر فتح الصورة")
+        } catch (t: Throwable) {
+            return Load.Failed("تعذر فتح الصورة: ${t.javaClass.simpleName}")
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return Load.Failed("ملف الصورة غير صالح")
+        }
+
+        val decoded = decodeSampled(context, uri, bounds.outWidth, bounds.outHeight)
+            ?: return Load.Failed("الصورة كبيرة جداً أو تالفة")
+
+        val orientation = readOrientation(context, uri)
+        var bitmap = applyOrientation(decoded, orientation)
+        if (bitmap !== decoded && !decoded.isRecycled) decoded.recycle()
+
+        bitmap = upscaleIfTiny(bitmap)
+        bitmap = toHighContrastGray(bitmap)
+        return Load.Ok(bitmap)
+    }
+
+    private fun decodeSampled(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
+        var sample = 1
+        while (max(width, height) / sample > MAX_EDGE) sample *= 2
+
+        repeat(4) {
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            try {
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, options)
+                }
+                if (bitmap != null) return bitmap
+            } catch (_: OutOfMemoryError) {
+                // fall through and try again with a bigger sample size
+            } catch (_: Throwable) {
+                return null
+            }
+            sample *= 2
+        }
+        return null
+    }
+
+    private fun readOrientation(context: Context, uri: Uri): Int = try {
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
-
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DIMENSION)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-
-        val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return null
-
-        val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
-            runCatching {
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
         } ?: ExifInterface.ORIENTATION_NORMAL
-
-        val upright = applyExifOrientation(rawBitmap, orientation)
-        if (upright !== rawBitmap) rawBitmap.recycle()
-
-        val scaled = scaleDownIfNeeded(upright, MAX_DIMENSION)
-        if (scaled !== upright) upright.recycle()
-
-        val enhanced = autoContrastGrayscale(scaled)
-        if (enhanced !== scaled) scaled.recycle()
-
-        return enhanced
+    } catch (_: Throwable) {
+        ExifInterface.ORIENTATION_NORMAL
     }
 
-    fun rotateBitmap(source: Bitmap, degrees: Float): Bitmap {
-        val matrix = Matrix().apply { postRotate(degrees) }
-        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-    }
-
-    private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
-        var inSampleSize = 1
-        val largest = max(width, height)
-        while ((largest / inSampleSize) > maxDim * 2) {
-            inSampleSize *= 2
-        }
-        return inSampleSize
-    }
-
-    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
-        val largest = max(bitmap.width, bitmap.height)
-        if (largest <= maxDim) return bitmap
-        val ratio = maxDim.toFloat() / largest.toFloat()
-        val targetW = max(1, (bitmap.width * ratio).toInt())
-        val targetH = max(1, (bitmap.height * ratio).toInt())
-        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-    }
-
-    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    private fun applyOrientation(source: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
@@ -101,79 +105,55 @@ object ImagePreprocessor {
                 matrix.postRotate(270f)
                 matrix.postScale(-1f, 1f)
             }
-            else -> return bitmap
+            else -> return source
         }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        return try {
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        } catch (_: OutOfMemoryError) {
+            source
+        }
     }
 
-    private fun autoContrastGrayscale(source: Bitmap): Bitmap {
-        val histogram = IntArray(256)
-        val stepX = max(1, source.width / 160)
-        val stepY = max(1, source.height / 160)
-        var total = 0
+    /** Small photos read badly; Tesseract likes roughly 300 dpi, so nudge tiny images up. */
+    private fun upscaleIfTiny(source: Bitmap): Bitmap {
+        val largest = max(source.width, source.height)
+        if (largest >= MIN_EDGE) return source
+        val factor = min(2.5f, MIN_EDGE.toFloat() / largest.toFloat())
+        val target = Bitmap.createScaledBitmap(
+            source,
+            (source.width * factor).toInt().coerceAtLeast(1),
+            (source.height * factor).toInt().coerceAtLeast(1),
+            true
+        )
+        if (target !== source && !source.isRecycled) source.recycle()
+        return target
+    }
 
-        var y = 0
-        while (y < source.height) {
-            var x = 0
-            while (x < source.width) {
-                val px = source.getPixel(x, y)
-                val lum = ((0.299 * Color.red(px)) + (0.587 * Color.green(px)) + (0.114 * Color.blue(px)))
-                    .toInt()
-                    .coerceIn(0, 255)
-                histogram[lum]++
-                total++
-                x += stepX
-            }
-            y += stepY
-        }
-
-        val lowTarget = (total * 0.03).toInt()
-        val highTarget = (total * 0.97).toInt()
-        var acc = 0
-        var low = 0
-        var high = 255
-        for (i in 0..255) {
-            acc += histogram[i]
-            if (acc >= lowTarget) {
-                low = i
-                break
-            }
-        }
-        acc = 0
-        for (i in 0..255) {
-            acc += histogram[i]
-            if (acc >= highTarget) {
-                high = i
-                break
-            }
-        }
-
-        val span = max(40, high - low)
-        val contrast = (240f / span).coerceIn(1.1f, 2.0f)
-        val translate = (-low * contrast + 8f).coerceIn(-120f, 40f)
-
-        val grayMatrix = ColorMatrix().apply { setSaturation(0f) }
-        val contrastMatrix = ColorMatrix(
-            floatArrayOf(
-                contrast, 0f, 0f, 0f, translate,
-                0f, contrast, 0f, 0f, translate,
-                0f, 0f, contrast, 0f, translate,
-                0f, 0f, 0f, 1f, 0f
+    private fun toHighContrastGray(source: Bitmap): Bitmap {
+        val matrix = ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        1.6f, 0f, 0f, 0f, -40f,
+                        0f, 1.6f, 0f, 0f, -40f,
+                        0f, 0f, 1.6f, 0f, -40f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
             )
-        )
-        grayMatrix.postConcat(contrastMatrix)
-
-        val output = Bitmap.createBitmap(
-            max(1, source.width),
-            max(1, source.height),
-            Bitmap.Config.ARGB_8888
-        )
+        }
+        val output = try {
+            Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return source
+        }
         val canvas = Canvas(output)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(grayMatrix)
+            colorFilter = ColorMatrixColorFilter(matrix)
         }
-        canvas.drawColor(Color.WHITE)
         canvas.drawBitmap(source, 0f, 0f, paint)
+        if (!source.isRecycled) source.recycle()
         return output
     }
 }

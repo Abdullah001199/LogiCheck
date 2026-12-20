@@ -12,8 +12,8 @@ android {
         applicationId = "com.abdullahaziz.logicheck"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -77,8 +77,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
-    // On-device bundled OCR model (100% offline, no internet needed)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // On-device OCR engine with Arabic + English models bundled in the APK (100% offline)
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     // EXIF auto-rotation for camera/gallery photos
     implementation("androidx.exifinterface:exifinterface:1.3.7")
@@ -87,4 +87,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
 }

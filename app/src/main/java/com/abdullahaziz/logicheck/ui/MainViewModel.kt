@@ -50,7 +50,8 @@ data class ScanSessionState(
     val drafts: List<ParsedItemDraft> = emptyList(),
     val processedImages: Int = 0,
     val failedImages: Int = 0,
-    val detectedGrandTotal: Long? = null
+    val detectedGrandTotal: Long? = null,
+    val errorDetail: String? = null
 )
 
 data class OcrProgressState(
@@ -272,7 +273,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 drafts = summary.items,
                 processedImages = summary.processedImages,
                 failedImages = summary.failedImages,
-                detectedGrandTotal = summary.detectedGrandTotal
+                detectedGrandTotal = summary.detectedGrandTotal,
+                errorDetail = summary.errorDetail
             )
             if (summary.items.isEmpty()) {
                 emitMessage("لم يتم اكتشاف صفوف واضحة، يمكنك الإضافة أو التعديل يدوياً")

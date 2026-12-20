@@ -176,6 +176,14 @@ fun ScanPreviewScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.danger
                         )
+                        session.errorDetail?.let { detail ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     if (grandTotal != null) {
                         Spacer(Modifier.height(8.dp))

@@ -75,53 +75,9 @@ object OfflineOcrEngine {
                 }
                 is ImagePreprocessor.Load.Ok -> {
                     try {
-                        // Two independent readings of the page: the printed-table scanner and the
-                        // plain text-line parser. Both run, and the one that produces more usable
-                        // rows (a readable code and a positive quantity) wins for this page.
-                        val table = PageScanner.scan(engine, loaded.bitmap)
-                        val tableRows = table.rows
-                        val stripRows = PageScanner.scanRows(engine, loaded.bitmap).rows
-                        val mlKitRows = try {
-                            SheetParser.parse(MlKitOcr.readWords(loaded.bitmap)).rows
-                        } catch (_: Throwable) {
-                            emptyList()
-                        }
-                        val textParsed = readPage(engine, loaded.bitmap)
-                        val textRows = textParsed?.rows.orEmpty()
-                        val tableScore = quality(tableRows)
-                        val stripScore = quality(stripRows)
-                        val textScore = quality(textRows)
-                        val mlKitScore = quality(mlKitRows)
-                        // The cell reader costs one recognition per cell, so it only runs when the
-                        // cheaper readers could not make sense of most of the page.
-                        val detectedRows = maxOf(tableRows.size, stripRows.size, textRows.size, 1)
-                        val alreadyGood = maxOf(tableScore, stripScore, textScore) >= (detectedRows / 2)
-                        val cellRows = if (alreadyGood) emptyList() else try {
-                            PageScanner.scanCells(engine, loaded.bitmap).rows
-                        } catch (_: Throwable) {
-                            emptyList()
-                        }
-                        val cellScore = quality(cellRows)
-                        val bestScore = maxOf(tableScore, stripScore, textScore, mlKitScore, cellScore)
-                        val parsed: SheetParseResult? = when {
-                            bestScore == 0 -> textParsed ?: SheetParseResult(tableRows, null, false)
-                            cellScore == bestScore -> SheetParseResult(cellRows, null, false)
-                            mlKitScore == bestScore -> SheetParseResult(mlKitRows, null, false)
-                            stripScore == bestScore -> SheetParseResult(stripRows, null, false)
-                            tableScore == bestScore -> SheetParseResult(tableRows, null, false)
-                            else -> textParsed
-                        }
-                        trace.add(
-                            "img${index + 1}=table:${tableRows.size}/$tableScore strips:${stripRows.size}/$stripScore " +
-                                "text:${textRows.size}/$textScore mlkit:${mlKitRows.size}/$mlKitScore cells:${cellRows.size}/$cellScore pick=" + when {
-                                    bestScore == 0 -> "none"
-                                    cellScore == bestScore -> "cells"
-                                    mlKitScore == bestScore -> "mlkit"
-                                    stripScore == bestScore -> "strips"
-                                    tableScore == bestScore -> "table"
-                                    else -> "text"
-                                }
-                        )
+                        val reading = readBest(engine, loaded.bitmap)
+                        val parsed = reading.parsed
+                        trace.add("img${index + 1}=${reading.trace}")
                         if (parsed == null || parsed.rows.isEmpty()) {
                             failed++
                             lastError = "لم يتم التعرف على صفوف في الصورة"
@@ -198,7 +154,8 @@ object OfflineOcrEngine {
             )
 
             try {
-                val parsed = readPage(engine, bitmap)
+                val reading = readBest(engine, bitmap)
+                val parsed = reading.parsed
                 val drafts = parsed?.rows.orEmpty().mapIndexed { index, row ->
                     ParsedItemDraft(
                         tempId = index + 1L,
@@ -219,7 +176,7 @@ object OfflineOcrEngine {
                     failedImages = if (drafts.isEmpty()) 1 else 0,
                     detectedGrandTotal = parsed?.grandTotal,
                     errorDetail = if (drafts.isEmpty()) "لم يتم التعرف على صفوف في الصورة التجريبية" else null,
-                    diagnostics = "self-test | " + TesseractOcr.diagnostics(context) + " | rows=" + drafts.size
+                    diagnostics = "self-test | " + TesseractOcr.diagnostics(context) + " | " + reading.trace
                 )
             } catch (t: Throwable) {
                 BatchOcrSummary(
@@ -231,6 +188,72 @@ object OfflineOcrEngine {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
+
+    private data class Reading(val parsed: SheetParseResult?, val trace: String)
+
+    /**
+     * Reads one page several ways and keeps the reading that produced the most usable rows.
+     * The cell reader is expensive (one recognition per cell), so it only runs when the cheaper
+     * readers could not make sense of most of the page.
+     */
+    private suspend fun readBest(engine: TessBaseAPI, bitmap: Bitmap): Reading {
+        val tableRows = try {
+            PageScanner.scan(engine, bitmap).rows
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val stripRows = try {
+            PageScanner.scanRows(engine, bitmap).rows
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val mlKitRows = try {
+            SheetParser.parse(MlKitOcr.readWords(bitmap)).rows
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val textParsed = try {
+            readPage(engine, bitmap)
+        } catch (_: Throwable) {
+            null
+        }
+        val textRows = textParsed?.rows.orEmpty()
+
+        val tableScore = quality(tableRows)
+        val stripScore = quality(stripRows)
+        val mlKitScore = quality(mlKitRows)
+        val textScore = quality(textRows)
+        val detectedRows = maxOf(tableRows.size, stripRows.size, textRows.size, 1)
+        val alreadyGood = maxOf(tableScore, stripScore, textScore) >= (detectedRows / 2)
+        val cellRows = if (alreadyGood) emptyList() else try {
+            PageScanner.scanCells(engine, bitmap).rows
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val cellScore = quality(cellRows)
+
+        val best = maxOf(tableScore, stripScore, textScore, mlKitScore, cellScore)
+        val parsed = when {
+            best == 0 -> textParsed ?: SheetParseResult(tableRows, null, false)
+            cellScore == best -> SheetParseResult(cellRows, null, false)
+            mlKitScore == best -> SheetParseResult(mlKitRows, null, false)
+            stripScore == best -> SheetParseResult(stripRows, null, false)
+            tableScore == best -> SheetParseResult(tableRows, null, false)
+            else -> textParsed
+        }
+        val winner = when {
+            best == 0 -> "none"
+            cellScore == best -> "cells"
+            mlKitScore == best -> "mlkit"
+            stripScore == best -> "strips"
+            tableScore == best -> "table"
+            else -> "text"
+        }
+        val trace = "table:${tableRows.size}/$tableScore strips:${stripRows.size}/$stripScore " +
+            "text:${textRows.size}/$textScore mlkit:${mlKitRows.size}/$mlKitScore " +
+            "cells:${cellRows.size}/$cellScore pick=$winner rows=${parsed?.rows?.size ?: 0}"
+        return Reading(parsed, trace)
+    }
 
     /**
      * How usable a page reading is: rows that carry both a long numeric code and a positive

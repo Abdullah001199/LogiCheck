@@ -88,6 +88,7 @@ fun ReviewScreen(
     val totalQty = remember(items) { items.sumOf { it.effectiveQty } }
     val completedQty = remember(items) { items.filter { it.isCompleted }.sumOf { it.effectiveQty } }
     val progressTarget = if (totalCount == 0) 0f else completedCount.toFloat() / totalCount.toFloat()
+    var showPageSeparators by remember { mutableStateOf(true) }
     val animatedProgress by animateFloatAsState(targetValue = progressTarget, label = "review_progress")
 
     val filteredItems = remember(items, searchQuery, filter) {
@@ -212,7 +213,7 @@ fun ReviewScreen(
                         color = if (completedCount == totalCount) extras.successContainer else MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            text = "$completedCount / $totalCount مكتمل",
+                            text = "$completedCount / $totalCount مكتمل (${(progressTarget * 100).toInt()}%)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (completedCount == totalCount) extras.success else MaterialTheme.colorScheme.primary,
@@ -311,7 +312,30 @@ fun ReviewScreen(
             )
         }
 
-        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = { showPageSeparators = !showPageSeparators },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = if (showPageSeparators) "إخفاء فواصل الصفحات" else "إظهار فواصل الصفحات",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                text = "C = الكود   D = الصنف   B = التشغيلة   Q = الكمية",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+
+        Spacer(Modifier.height(2.dp))
 
         // Unmerged original-order list
         LazyColumn(
@@ -337,13 +361,21 @@ fun ReviewScreen(
             } else {
                 val multiPage = filteredItems.any { it.page > 0 }
                 var lastPage = Int.MIN_VALUE
-                filteredItems.forEach { item ->
+                var firstRowOnPage = 0
+                filteredItems.forEachIndexed { position, item ->
                     if (multiPage && item.page != lastPage) {
                         lastPage = item.page
+                        firstRowOnPage = position + 1
                         val pageNumber = item.page + 1
                         val pageCount = filteredItems.count { it.page == item.page }
-                        item(key = "page_${item.page}") {
-                            PageSeparatorRow(pageNumber = pageNumber, rowCount = pageCount)
+                        if (showPageSeparators) {
+                            item(key = "page_${item.page}") {
+                                PageSeparatorRow(
+                                    pageNumber = pageNumber,
+                                    firstRow = firstRowOnPage,
+                                    lastRow = firstRowOnPage + pageCount - 1
+                                )
+                            }
                         }
                     }
                     item(key = item.id) {
@@ -360,7 +392,7 @@ fun ReviewScreen(
 }
 
 @Composable
-private fun PageSeparatorRow(pageNumber: Int, rowCount: Int) {
+private fun PageSeparatorRow(pageNumber: Int, firstRow: Int, lastRow: Int) {
     val extras = LocalLogiCheckColors.current
     Row(
         modifier = Modifier
@@ -370,7 +402,7 @@ private fun PageSeparatorRow(pageNumber: Int, rowCount: Int) {
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f), color = extras.border)
         Text(
-            text = "الصفحة $pageNumber — $rowCount صنفاً",
+            text = if (firstRow == lastRow) "الصفحة $pageNumber — الصف $firstRow" else "الصفحة $pageNumber — الصفوف من $firstRow إلى $lastRow",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -500,7 +532,7 @@ private fun InventoryRowCard(
                 ) {
                     if (item.batch.isNotBlank()) {
                         LtrText(
-                            text = "Q: ${item.batch}",
+                            text = "B: ${item.batch}",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall
                         )

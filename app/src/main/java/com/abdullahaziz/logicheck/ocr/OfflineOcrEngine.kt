@@ -75,17 +75,25 @@ object OfflineOcrEngine {
                 }
                 is ImagePreprocessor.Load.Ok -> {
                     try {
-                        // Preferred path: find the printed table and read it column by column.
+                        // Two independent readings of the page: the printed-table scanner and the
+                        // plain text-line parser. Both run, and the one that produces more usable
+                        // rows (a readable code and a positive quantity) wins for this page.
                         val table = PageScanner.scan(engine, loaded.bitmap)
-                        var parsed: SheetParseResult? = null
-                        var usedTable = table.rows.size >= 2
-                        if (usedTable) {
-                            parsed = SheetParseResult(table.rows, null, false)
-                            trace.add("img${index + 1}=table:${table.rows.size}[${table.diagnostics}]")
+                        val tableRows = table.rows
+                        val textParsed = readPage(engine, loaded.bitmap)
+                        val textRows = textParsed?.rows.orEmpty()
+                        val tableScore = quality(tableRows)
+                        val textScore = quality(textRows)
+                        val useTable = tableRows.size >= 2 && tableScore >= textScore
+                        val parsed: SheetParseResult? = if (useTable) {
+                            SheetParseResult(tableRows, null, false)
                         } else {
-                            parsed = readPage(engine, loaded.bitmap)
-                            trace.add("img${index + 1}=text:${parsed?.rows?.size ?: 0}[${table.diagnostics}]")
+                            textParsed
                         }
+                        trace.add(
+                            "img${index + 1}=table:${tableRows.size}/${tableScore}[${table.diagnostics}] text:${textRows.size}/${textScore} pick=" +
+                                if (useTable) "table" else "text"
+                        )
                         if (parsed == null || parsed.rows.isEmpty()) {
                             failed++
                             lastError = "لم يتم التعرف على صفوف في الصورة"
@@ -189,6 +197,14 @@ object OfflineOcrEngine {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
+
+    /**
+     * How usable a page reading is: rows that carry both a long numeric code and a positive
+     * quantity are the ones the user can act on without fixing them.
+     */
+    private fun quality(rows: List<SheetRow>): Int = rows.count { row ->
+        row.code.count { it.isDigit() } >= 6 && (row.qtyText.toLongOrNull() ?: 0L) > 0L
+    }
 
     private fun readPage(engine: TessBaseAPI, bitmap: Bitmap): SheetParseResult? {
         var best: SheetParseResult? = null

@@ -126,6 +126,136 @@ object PageScanner {
         return Result(out, summary)
     }
 
+    /**
+     * Reads the table cell by cell. The row bands come from the printed rules and the column
+     * bands from where the code, batch and quantity tokens line up on the page, so every crop
+     * already belongs to a known row and column - the recogniser only has to read one short
+     * string and row identity is never guessed. Each crop is enlarged and read on its own.
+     */
+    suspend fun scanCells(engine: TessBaseAPI, source: Bitmap): Result {
+        val work = scaleToWidth(source, WORK_MAX_WIDTH)
+        val angle = estimateSkew(work)
+        val page = if (abs(angle) >= 0.25f) rotate(work, angle) ?: work else work
+        if (page !== work && !work.isRecycled) work.recycle()
+
+        val dark = binarize(page)
+        val grid = TableGrid.detect(dark, page.width, page.height)
+        if (grid.rowBands.size < 2) {
+            if (page !== source && !page.isRecycled) page.recycle()
+            return Result(emptyList(), "cells: no rows")
+        }
+
+        val words = try {
+            engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
+            engine.clear()
+            engine.setImage(page)
+            HocrParser.parse(engine.getHOCRText(0).orEmpty())
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (words.isEmpty()) {
+            if (page !== source && !page.isRecycled) page.recycle()
+            return Result(emptyList(), "cells: no words")
+        }
+
+        val tolerance = page.width * 0.03
+        fun clusterOf(list: List<OcrWord>): List<OcrWord>? {
+            if (list.isEmpty()) return null
+            val clusters = mutableListOf<MutableList<OcrWord>>()
+            for (w in list.sortedBy { it.centerX }) {
+                val last = clusters.lastOrNull()
+                if (last != null && abs(w.centerX - last.last().centerX) <= tolerance) last.add(w)
+                else clusters.add(mutableListOf(w))
+            }
+            return clusters.maxByOrNull { it.size }
+        }
+
+        fun span(list: List<OcrWord>): IntRange? =
+            if (list.isEmpty()) null else (list.minOf { it.x }..list.maxOf { it.x + it.w })
+
+        fun digitsOnly(text: String) = text.filter { it.isDigit() }
+        fun isNumericWord(w: OcrWord): Boolean {
+            val d = digitsOnly(w.text)
+            return d.isNotEmpty() && w.text.any { it.isDigit() } &&
+                d.length >= (w.text.replace(" ", "").length * 0.7).toInt()
+        }
+
+        val codeWords = words.filter { isNumericWord(it) && digitsOnly(it.text).length >= 6 }
+        val codeSpan = span(clusterOf(codeWords).orEmpty())
+        val batchWords = words.filter {
+            isNumericWord(it) && it.text.any { c -> c == '/' || c == '-' || c == '.' } &&
+                digitsOnly(it.text).length >= 3 &&
+                (codeSpan == null || it.centerX !in codeSpan)
+        }
+        val batchSpan = span(clusterOf(batchWords).orEmpty())
+        val qtyWords = words.filter {
+            isNumericWord(it) &&
+                (codeSpan == null || it.centerX !in codeSpan) &&
+                (batchSpan == null || it.centerX !in batchSpan)
+        }
+        val qtySpan = span(clusterOf(qtyWords).orEmpty())
+        if (codeSpan == null || qtySpan == null) {
+            if (page !== source && !page.isRecycled) page.recycle()
+            return Result(emptyList(), "cells: no columns")
+        }
+
+        val margin = (page.width * 0.012f).toInt().coerceAtLeast(6)
+        val nameSpan = when {
+            batchSpan != null -> (codeSpan.last + 1)..(batchSpan.first - 1)
+            else -> (codeSpan.last + 1)..(qtySpan.first - 1)
+        }
+
+        suspend fun readCell(span: IntRange, top: Int, bottom: Int): String {
+            val x0 = (span.first - margin).coerceIn(0, page.width - 1)
+            val x1 = (span.last + margin).coerceIn(x0 + 1, page.width)
+            val y0 = (top + 2).coerceIn(0, page.height - 1)
+            val y1 = (bottom - 2).coerceIn(y0 + 1, page.height)
+            if (x1 - x0 < 10 || y1 - y0 < 8) return ""
+            val crop = Bitmap.createBitmap(page, x0, y0, x1 - x0, y1 - y0)
+            val big = Bitmap.createScaledBitmap(crop, crop.width * 3, crop.height * 3, true)
+            if (!crop.isRecycled) crop.recycle()
+            val text = try {
+                MlKitOcr.readText(big)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (!big.isRecycled) big.recycle()
+            return text
+        }
+
+        val out = mutableListOf<SheetRow>()
+        for (band in grid.rowBands) {
+            if (band.last - band.first < 8) continue
+            val codeText = digitsOnly(readCell(codeSpan, band.first, band.last))
+            val batchText = readCell(batchSpan ?: qtySpan, band.first, band.last)
+                .replace(Regex("^[^0-9]+|[^0-9]+$"), "")
+            val qtyText = digitsOnly(readCell(qtySpan, band.first, band.last))
+            val name = readCell(nameSpan, band.first, band.last)
+            if (codeText.isEmpty() && qtyText.isEmpty()) continue
+            val warnings = mutableListOf<String>()
+            if (codeText.length < 6) warnings.add("الكود غير واضح")
+            if (batchText.isEmpty()) warnings.add("التشغيلة غير واضحة")
+            if (qtyText.isEmpty() || (qtyText.toLongOrNull() ?: 0L) <= 0L) warnings.add("راجع الكمية")
+            out.add(
+                SheetRow(
+                    code = codeText,
+                    description = name,
+                    batch = batchText,
+                    qtyText = qtyText,
+                    needsReview = warnings.isNotEmpty(),
+                    warning = warnings.takeIf { it.isNotEmpty() }?.joinToString(" • "),
+                    codeDoubtful = codeText.length < 6,
+                    batchDoubtful = batchText.isEmpty(),
+                    qtyDoubtful = qtyText.isEmpty()
+                )
+            )
+        }
+
+        val summary = "cells: rows=${grid.rowBands.size} code=$codeSpan batch=$batchSpan qty=$qtySpan out=${out.size}"
+        if (page !== source && !page.isRecycled) page.recycle()
+        return Result(out, summary)
+    }
+
     private fun readLine(engine: TessBaseAPI, strip: Bitmap): String = try {
         engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
         engine.clear()

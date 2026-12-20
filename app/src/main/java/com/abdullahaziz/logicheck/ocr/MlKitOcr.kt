@@ -55,6 +55,10 @@ object MlKitOcr {
         return words
     }
 
+    /** Reads one small crop and returns its text as a single string. */
+    suspend fun readText(bitmap: Bitmap): String =
+        readWords(bitmap).sortedBy { it.x }.joinToString(" ") { it.text }.trim()
+
     private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->
         addOnSuccessListener { result -> if (continuation.isActive) continuation.resume(result) }
         addOnFailureListener { error -> if (continuation.isActive) continuation.resumeWithException(error) }

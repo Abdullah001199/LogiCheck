@@ -92,9 +92,20 @@ object OfflineOcrEngine {
                         val stripScore = quality(stripRows)
                         val textScore = quality(textRows)
                         val mlKitScore = quality(mlKitRows)
-                        val bestScore = maxOf(tableScore, stripScore, textScore, mlKitScore)
+                        // The cell reader costs one recognition per cell, so it only runs when the
+                        // cheaper readers could not make sense of most of the page.
+                        val detectedRows = maxOf(tableRows.size, stripRows.size, textRows.size, 1)
+                        val alreadyGood = maxOf(tableScore, stripScore, textScore) >= (detectedRows / 2)
+                        val cellRows = if (alreadyGood) emptyList() else try {
+                            PageScanner.scanCells(engine, loaded.bitmap).rows
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        val cellScore = quality(cellRows)
+                        val bestScore = maxOf(tableScore, stripScore, textScore, mlKitScore, cellScore)
                         val parsed: SheetParseResult? = when {
                             bestScore == 0 -> textParsed ?: SheetParseResult(tableRows, null, false)
+                            cellScore == bestScore -> SheetParseResult(cellRows, null, false)
                             mlKitScore == bestScore -> SheetParseResult(mlKitRows, null, false)
                             stripScore == bestScore -> SheetParseResult(stripRows, null, false)
                             tableScore == bestScore -> SheetParseResult(tableRows, null, false)
@@ -102,8 +113,9 @@ object OfflineOcrEngine {
                         }
                         trace.add(
                             "img${index + 1}=table:${tableRows.size}/$tableScore strips:${stripRows.size}/$stripScore " +
-                                "text:${textRows.size}/$textScore mlkit:${mlKitRows.size}/$mlKitScore pick=" + when {
+                                "text:${textRows.size}/$textScore mlkit:${mlKitRows.size}/$mlKitScore cells:${cellRows.size}/$cellScore pick=" + when {
                                     bestScore == 0 -> "none"
+                                    cellScore == bestScore -> "cells"
                                     mlKitScore == bestScore -> "mlkit"
                                     stripScore == bestScore -> "strips"
                                     tableScore == bestScore -> "table"

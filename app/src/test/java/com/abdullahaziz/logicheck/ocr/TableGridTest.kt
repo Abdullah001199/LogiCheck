@@ -31,9 +31,9 @@ class TableGridTest {
         assertEquals(3, grid.columnBands.size)
 
         // detected lines land within a few pixels of where they were drawn
-        assertEquals(20, grid.horizontalLines.first(), 3)
-        assertEquals(220, grid.horizontalLines.last(), 3)
-        assertEquals(30, grid.verticalLines.first(), 3)
+        assertEquals(20.0, grid.horizontalLines.first().toDouble(), 3.0)
+        assertEquals(220.0, grid.horizontalLines.last().toDouble(), 3.0)
+        assertEquals(30.0, grid.verticalLines.first().toDouble(), 3.0)
     }
 
     @Test

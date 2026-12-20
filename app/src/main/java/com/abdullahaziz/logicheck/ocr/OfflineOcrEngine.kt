@@ -2,6 +2,7 @@ package com.abdullahaziz.logicheck.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import com.abdullahaziz.logicheck.data.ParsedItemDraft
@@ -124,6 +125,59 @@ object OfflineOcrEngine {
             diagnostics = diagnostics
         )
     }
+
+    /**
+     * Runs the whole pipeline on a sheet bundled inside the APK, so the engine can be
+     * checked on a device without any photo of the user's own.
+     */
+    suspend fun processSample(context: Context, assetName: String = "sample_sheet.jpg"): BatchOcrSummary =
+        withContext(Dispatchers.Default) {
+            val engine = when (val result = TesseractOcr.engine(context)) {
+                is TesseractOcr.EngineResult.Failed -> return@withContext BatchOcrSummary(
+                    emptyList(), 0, 1, null, result.reason, TesseractOcr.diagnostics(context)
+                )
+                is TesseractOcr.EngineResult.Ready -> result.api
+            }
+            val bitmap = try {
+                context.assets.open(assetName).use { BitmapFactory.decodeStream(it) }
+            } catch (t: Throwable) {
+                null
+            } ?: return@withContext BatchOcrSummary(
+                emptyList(), 0, 1, null,
+                "تعذر فتح الصورة التجريبية", TesseractOcr.diagnostics(context)
+            )
+
+            try {
+                val parsed = readPage(engine, bitmap)
+                val drafts = parsed?.rows.orEmpty().mapIndexed { index, row ->
+                    ParsedItemDraft(
+                        tempId = index + 1L,
+                        code = row.code,
+                        description = row.description,
+                        batch = row.batch,
+                        qtyText = row.qtyText,
+                        needsReview = row.needsReview,
+                        warningReason = row.warning
+                    )
+                }
+                BatchOcrSummary(
+                    items = drafts,
+                    processedImages = if (drafts.isEmpty()) 0 else 1,
+                    failedImages = if (drafts.isEmpty()) 1 else 0,
+                    detectedGrandTotal = parsed?.grandTotal,
+                    errorDetail = if (drafts.isEmpty()) "لم يتم التعرف على صفوف في الصورة التجريبية" else null,
+                    diagnostics = "self-test | " + TesseractOcr.diagnostics(context) + " | rows=" + drafts.size
+                )
+            } catch (t: Throwable) {
+                BatchOcrSummary(
+                    emptyList(), 0, 1, null,
+                    "خطأ في الاختبار: ${t.javaClass.simpleName}: ${t.message}",
+                    TesseractOcr.diagnostics(context)
+                )
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
 
     private fun readPage(engine: TessBaseAPI, bitmap: Bitmap): SheetParseResult? {
         var best: SheetParseResult? = null

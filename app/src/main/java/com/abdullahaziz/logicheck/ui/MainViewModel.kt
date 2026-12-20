@@ -290,13 +290,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Runs the OCR engine once on nothing, so a device that cannot start Tesseract says so out loud. */
     fun runOcrSelfTest() {
+        if (_ocrProgress.value.isRunning) return
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { TesseractOcr.engine(app) }
-            val detail = TesseractOcr.diagnostics(app)
-            when (result) {
-                is TesseractOcr.EngineResult.Ready -> emitMessage("محرك القراءة جاهز • $detail")
-                is TesseractOcr.EngineResult.Failed -> emitMessage("محرك القراءة فشل: ${result.reason} • $detail")
-            }
+            _ocrProgress.value = OcrProgressState(isRunning = true, done = 0, total = 1)
+            val summary = OfflineOcrEngine.processSample(app)
+            _ocrProgress.value = OcrProgressState(isRunning = false, done = 0, total = 0)
+            _scanSession.value = ScanSessionState(
+                drafts = summary.items,
+                processedImages = summary.processedImages,
+                failedImages = summary.failedImages,
+                detectedGrandTotal = summary.detectedGrandTotal,
+                errorDetail = summary.errorDetail,
+                diagnostics = summary.diagnostics,
+                appVersion = appVersionLabel()
+            )
+            emitMessage(
+                if (summary.items.isEmpty()) "اختبار المحرك: فشل - ${summary.errorDetail ?: "بدون تفاصيل"}"
+                else "اختبار المحرك: نجح - قرأ ${summary.items.size} صفوف"
+            )
         }
     }
 

@@ -36,15 +36,23 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
           fi
 
+      - name: Restore stable signing key
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/logicheck.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/logicheck.jks" >> $GITHUB_ENV
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
+
       - name: Run OCR parser unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Debug APK (installable)
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build signed APK (installable)
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LogiCheck-v1.0.5-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: LogiCheck-v1.1.0-APK
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
